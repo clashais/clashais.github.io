@@ -1,0 +1,41 @@
+:root {
+  --bg: #fbfaf7; --fg: #1d1d1f; --fg-2: #55565c; --line: #e4e2dc; --link: #1f5fbf; --box: #ffffff;
+  --serif: Charter, "Bitstream Charter", "Iowan Old Style", Georgia, Cambria, serif;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #15161a; --fg: #e9e9ec; --fg-2: #a3a5ad; --line: #2b2d33; --link: #8ab4ff; --box: #1c1d22; }
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); color: var(--fg); font: 19px/1.65 var(--serif); -webkit-text-size-adjust: 100%; }
+body { margin: 0 auto; max-width: 42rem; padding: 0 22px; }
+a { color: var(--link); text-underline-offset: 2px; }
+header.site { padding: 28px 0 8px; font: 15px var(--sans); }
+header.site .home { color: var(--fg); font-weight: 600; text-decoration: none; }
+main { padding-bottom: 48px; }
+h1 { font: 700 34px/1.18 var(--sans); letter-spacing: -.015em; margin: 28px 0 8px; }
+h2 { font: 650 24px/1.3 var(--sans); margin: 44px 0 6px; }
+h3 { font: 650 19px/1.35 var(--sans); margin: 32px 0 4px; }
+h4 { font: 600 17px/1.4 var(--sans); margin: 24px 0 2px; }
+.meta { font: 14px var(--sans); color: var(--fg-2); margin: 0 0 24px; }
+.disclosure { font: 15px/1.55 var(--sans); color: var(--fg-2); border-left: 3px solid var(--line); padding: 2px 0 2px 14px; }
+ul { padding-left: 1.2em; }
+li { margin: 6px 0; }
+.formula { font: 17px var(--mono); background: var(--box); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x: auto; }
+.formula var { font-style: italic; }
+figure { margin: 24px 0; }
+figure svg { width: 100%; height: auto; }
+figure .box rect { fill: var(--box); stroke: var(--line); stroke-width: 1.5; }
+figure .box text { fill: var(--fg); font: 600 15px var(--sans); text-anchor: middle; }
+figure .arrow path { fill: none; stroke: var(--fg-2); stroke-width: 1.5; }
+figcaption { font: 14px var(--sans); color: var(--fg-2); text-align: center; margin-top: 6px; }
+.posts { list-style: none; padding: 0; }
+.posts li { margin: 18px 0; }
+.posts a { font: 600 20px/1.35 var(--sans); text-decoration: none; }
+.posts p { margin: 4px 0 0; color: var(--fg-2); font-size: 17px; }
+footer.site { border-top: 1px solid var(--line); padding: 18px 0 40px; font: 13px/1.5 var(--sans); color: var(--fg-2); }
+@media (max-width: 520px) {
+  html { font-size: 17px; }
+  h1 { font-size: 28px; }
+}

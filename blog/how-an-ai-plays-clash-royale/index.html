@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How an AI Plays Clash Royale From the Screen: Perception, State and Decisions</title>
+  <meta name="description" content="A technical look at building a Clash Royale AI that plays the real game from pixels: reading the board, tracking elixir and the opponent's card cycle, choosing moves, and what research has shown.">
+  <link rel="canonical" href="https://clashais.github.io/blog/how-an-ai-plays-clash-royale/">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://clashais.github.io/blog/how-an-ai-plays-clash-royale/">
+  <meta property="og:title" content="How an AI plays Clash Royale from the screen">
+  <meta property="og:description" content="Reading the board, tracking elixir and the opponent's cycle, choosing moves: how a Clash Royale AI works, with the research behind it.">
+  <meta name="twitter:card" content="summary">
+  <link rel="stylesheet" href="../../style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    "headline": "How an AI plays Clash Royale from the screen: perception, state and decisions",
+    "mainEntityOfPage": "https://clashais.github.io/blog/how-an-ai-plays-clash-royale/",
+    "datePublished": "2026-12-08",
+    "dateModified": "2026-12-08",
+    "author": { "@type": "Organization", "name": "The Clash AI team", "url": "https://clashbot.cc/about/" },
+    "about": "Artificial intelligence for the game Clash Royale"
+  }
+  </script>
+</head>
+<body>
+  <header class="site">
+    <a href="../../" class="home">Notes on game AI</a>
+  </header>
+
+  <main>
+    <article>
+      <h1>How an AI plays Clash Royale from the screen: perception, state and decisions</h1>
+      <p class="meta">8 December 2026 · The Clash AI team</p>
+
+      <p class="disclosure">
+        Disclosure: we make <a href="https://clashbot.cc/">Clash AI</a>, a paid program that plays Clash Royale
+        battles. This article is about the problem in general. Everything we say about other projects comes from their
+        own pages and papers, linked below and checked on 5–7 December 2026.
+      </p>
+
+      <p>
+        Most complex game AIs are what researchers call <strong>embedded</strong> agents: they read the game's internal
+        state directly, so positions, health and cooldowns arrive as clean numbers. A program that plays <em>Clash
+        Royale</em>, the game people actually download, gets nothing like that. It sees what you see: a phone screen
+        full of sprites, numbers and particle effects, changing many times a second. Everything it knows about the
+        battle, it has to read from pixels first.
+      </p>
+      <p>
+        That makes Clash Royale a good small case study in a <strong>non-embedded</strong> agent, one that plays through
+        the same noisy visual channel a human does. The distinction, and the point that it's the harder and fairer
+        setting, comes from the research paper we lean on below. This post walks through how such an agent is put
+        together, which parts are hard, and what the public projects and research have managed so far.
+      </p>
+
+      <h2 id="the-game">The game, as a machine sees it</h2>
+      <p>
+        A few rules shape everything that follows. These come from the
+        <a href="https://clashroyale.fandom.com/wiki/Basics_of_Battle">Clash Royale wiki's basics of battle</a> and its
+        <a href="https://clashroyale.fandom.com/wiki/Elixir">elixir page</a>:
+      </p>
+      <ul>
+        <li><strong>Deck and hand.</strong> Each player brings 8 cards. Four are in hand at any time, with a fifth shown in the "Next" slot.</li>
+        <li><strong>The cycle.</strong> When you play a card, the "Next" card takes its place, and the card you played won't come back until three other cards have been played after it.</li>
+        <li><strong>Elixir.</strong> A battle starts at 5 elixir, the bar holds at most 10, and it refills at 1 elixir every 2.8 seconds. After two minutes the rate doubles (every 1.4 s), and in the last minute of overtime it triples (about every 0.9 s).</li>
+        <li><strong>Time.</strong> A battle lasts 3 minutes. If the crown count is tied, 2 minutes of sudden-death overtime follow, then a tiebreaker.</li>
+      </ul>
+      <p>
+        Two consequences matter for an AI. First, the game is <strong>real-time</strong>: there are no turns, and a
+        decision that arrives late is a different, usually worse, decision. Second, it has <strong>hidden
+        information</strong>: you never see your opponent's hand or elixir. Strong players track both in their heads,
+        and a strong AI has to as well.
+      </p>
+
+      <h2 id="pipeline">The pipeline: capture, perceive, track, decide, act</h2>
+      <figure>
+        <svg viewBox="0 0 720 120" role="img" aria-labelledby="pipe-title pipe-desc">
+          <title id="pipe-title">The five stages of a screen-based Clash Royale AI</title>
+          <desc id="pipe-desc">Capture the screen, perceive objects, track the game state, decide on a move, act with a tap, and repeat.</desc>
+          <g class="box"><rect x="4" y="30" width="120" height="56" rx="10"/><text x="64" y="63">Capture</text></g>
+          <g class="box"><rect x="148" y="30" width="120" height="56" rx="10"/><text x="208" y="63">Perceive</text></g>
+          <g class="box"><rect x="292" y="30" width="120" height="56" rx="10"/><text x="352" y="63">Track state</text></g>
+          <g class="box"><rect x="436" y="30" width="120" height="56" rx="10"/><text x="496" y="63">Decide</text></g>
+          <g class="box"><rect x="580" y="30" width="120" height="56" rx="10"/><text x="640" y="63">Act</text></g>
+          <g class="arrow"><path d="M124 58h20M268 58h20M412 58h20M556 58h20"/><path d="M640 86v22H64V90"/></g>
+        </svg>
+        <figcaption>Every screen-based Clash Royale bot runs some version of this loop, many times a second.</figcaption>
+      </figure>
+
+      <h3 id="capture">1. Capture</h3>
+      <p>
+        On a computer, the game runs inside an Android emulator, and the bot grabs frames from it, either through the
+        emulator's window or with Android's debugging bridge (ADB). The detail that matters most here is boring: a
+        <strong>fixed resolution</strong>. A detector trained on one screen size sees a different game at another one,
+        which is why these projects pin it down. ClashRoyaleBuildABot's
+        <a href="https://github.com/Pbatch/ClashRoyaleBuildABot/blob/main/docs/emulator-setup.md">emulator guide</a>
+        tests BlueStacks at 720 × 1280 and 240 DPI, and our own app asks for a MuMu Player device at 900 × 2000 and
+        DPI 300. Neither number is special; what matters is that it never changes.
+      </p>
+
+      <h3 id="perceive">2. Perceive</h3>
+      <p>
+        Perception turns a frame into a list of facts: which units are on the board, whose they are, where they stand,
+        how much health the towers have, how much elixir you have, and which cards are in your hand. In practice this is
+        three different problems:
+      </p>
+      <ul>
+        <li>
+          <strong>Units on the board</strong> need an object detector, a neural network that draws a labelled box
+          around each troop and building. The arena is crowded: sprites overlap, spells cover units, and the same troop
+          looks different walking, attacking or as an evolved card. Duncan-17's
+          <a href="https://github.com/Duncan-17/clash-royale-ai-bot">clash-royale-ai-bot</a>, for example, reads the
+          screen with a YOLOv8 model.
+        </li>
+        <li>
+          <strong>Numbers</strong>, like tower health and the clock, are a job for optical character recognition (OCR),
+          or for reading a fixed set of digit images.
+        </li>
+        <li>
+          <strong>Your hand and elixir bar</strong> sit in fixed places at the bottom of the screen, so simpler template
+          matching often does: compare each slot with a picture of every card.
+        </li>
+      </ul>
+      <p>
+        The hard part is data. A detector needs thousands of labelled frames, and Clash Royale adds cards and
+        evolutions every season. The 2025 paper
+        <a href="https://arxiv.org/abs/2504.04783"><cite>Playing Non-Embedded Card-Based Games with Reinforcement Learning</cite></a>
+        (Wu et al., ICIRA 2024) got around the lack of a public dataset by <em>generating</em> one: a generator script
+        produces training images with their labels already attached, instead of someone boxing units by hand frame
+        after frame. Their project, <a href="https://github.com/wty-yy/katacr">KataCR</a>, then splits the work between
+        two YOLOv8 detectors covering about 150 kinds of object, reads text and numbers with PaddleOCR, and adds a
+        ResNet image classifier. The authors published the
+        <a href="https://github.com/wty-yy/Clash-Royale-Detection-Dataset">detection dataset</a> alongside the code.
+      </p>
+
+      <h3 id="state">3. Track the state</h3>
+      <p>
+        A single frame isn't a game state. Units hide behind each other for a moment, a detector misses a skeleton,
+        and nothing in one frame says what your opponent can afford. So the bot keeps a running model of the battle,
+        updated every frame. At a minimum it holds:
+      </p>
+      <ul>
+        <li>every unit's type, side, position and health, with a little memory so a missed detection doesn't make a unit vanish;</li>
+        <li>tower health and the clock, which tells you which elixir rate applies;</li>
+        <li>your own hand, next card and elixir, read directly;</li>
+        <li>an <strong>estimate</strong> of the opponent's elixir and of which of their cards they could be holding.</li>
+      </ul>
+      <p>
+        That last item is where a good bot beats a naive one, and it falls out of the rules above.
+      </p>
+
+      <h4>Estimating the opponent's elixir</h4>
+      <p>
+        Both players start at 5 and refill at the same rate, so if you see every card your opponent plays, you can
+        follow their elixir closely:
+      </p>
+      <p class="formula">
+        <var>E</var><sub>opp</sub>(<var>t</var>) = min(10, 5 + <var>r</var>(<var>t</var>) − Σ cost of the cards they've played)
+      </p>
+      <p>
+        where <var>r</var>(<var>t</var>) is the elixir generated by time <var>t</var>: one per 2.8 s at first, then
+        faster in double and triple time. Two details keep it honest. The bar caps at 10, so elixir "lost" while an
+        opponent sits at full has to be thrown away rather than counted. And a missed detection makes the estimate too
+        high, so it's worth widening it into a range rather than a single number. Even so, knowing that your opponent is
+        at 2 elixir right after a big push is exactly the moment a human player punishes, and the bot can too.
+      </p>
+
+      <h4>Tracking the opponent's cycle</h4>
+      <p>
+        The cycle rule is even more useful. Once you've seen all eight of an opponent's cards, you know their deck. And
+        because a played card can't return until three others have been played after it, you can rule cards
+        <em>out</em> of their hand. If they just used their only spell that counters a swarm, you have a window of at
+        least three plays in which that answer can't come back. In a simple model:
+      </p>
+      <p class="formula">
+        <var>c</var> can be in the opponent's hand only if at least 3 other cards have been played since <var>c</var> was last played.
+      </p>
+      <p>
+        Cards they haven't shown yet stay uncertain, and the order of the hidden part of their deck is unknown. A
+        probabilistic version gives each possible card a weight instead of a yes or no. But even the yes-or-no version
+        removes a lot of guesswork from the moment of deciding.
+      </p>
+
+      <h3 id="decide">4. Decide</h3>
+      <p>
+        With a state in hand, the bot picks an action: a card from the hand and a place to drop it, or nothing at all.
+        Waiting is a real move in Clash Royale; spending elixir early is often worse than holding it. The public projects
+        take three broad routes:
+      </p>
+      <ul>
+        <li>
+          <strong>Hand-written rules.</strong> If the opponent sends a tank down a lane, answer with this; if you're at 10
+          elixir, don't waste it. The crown-farming
+          <a href="https://github.com/SergeyPotapov01/bot_Clash_Royale">bot_Clash_Royale</a> plays more than 35 cards with
+          logic of their own and the rest at random. Rules are predictable and easy to debug, and they break down as soon
+          as a situation comes up that nobody wrote a rule for.
+        </li>
+        <li>
+          <strong>Learning from replays.</strong> Record what strong players did in each state, and train a model to do the
+          same. <a href="https://github.com/vegetableleaf/ClashAI">vegetableleaf/ClashAI</a> trains an X-Bow deck agent from
+          pro replays before moving on to self-play in a simulator, and the Wu et al. paper trains its decision model
+          offline from an <a href="https://github.com/wty-yy/Clash-Royale-Replay-Dataset">expert replay dataset</a>.
+        </li>
+        <li>
+          <strong>Learning by playing.</strong> Reinforcement learning lets the agent try moves and learn from wins and
+          losses. <a href="https://github.com/0xCyberstan/Royale-RL-A-Reinforcement-Learning-Agent">Royale RL</a> combines
+          computer vision with deep reinforcement learning starting from no strategy, and
+          <a href="https://github.com/krazyness/CRBot-public">CRBot</a> is a Python bot built to teach machine learning that
+          learns as it plays. The catch is cost: battles in the real game take minutes each, so learning purely from
+          real matches is slow, which is why simulators and recorded replays are so attractive.
+        </li>
+      </ul>
+      <p>
+        Real systems mix these. A learned model can propose moves while a few hard rules veto obviously bad ones, like
+        dropping a troop where it can't be placed or spending the last elixir with a push incoming.
+      </p>
+
+      <h3 id="act">5. Act</h3>
+      <p>
+        Finally, the bot drags a card onto the arena, usually as a simulated tap or swipe sent to the emulator. Two
+        things bite here. <strong>Latency</strong>: capture, detection and decision all take time, and a frame that's
+        a few hundred milliseconds old describes a battle that has already moved. And <strong>coordinates</strong>: a
+        position on the board has to become a pixel on the screen, which is another reason the resolution has to stay
+        fixed. The Wu et al. agent ran this whole loop in real time, from image capture to control, and beat the game's
+        built-in AI opponents.
+      </p>
+
+      <h2 id="hard-parts">What's still hard</h2>
+      <ul>
+        <li><strong>The game changes.</strong> New cards, evolutions and visual effects arrive every season, and each one can confuse a detector trained on the old game.</li>
+        <li><strong>Hidden information.</strong> The cycle and elixir tricks above narrow things down, but the opponent's hand is never fully known, especially early in a battle.</li>
+        <li><strong>Placement precision.</strong> Many plays depend on a tile or two: pulling a troop to the middle, or placing a building so a tank turns. That needs both an accurate board map and good timing.</li>
+        <li><strong>Matchups.</strong> An agent trained on one deck, like the X-Bow agent above, doesn't automatically know how to play another.</li>
+      </ul>
+
+      <h2 id="fair-play">A word on the rules</h2>
+      <p>
+        Building a Clash Royale AI is an interesting engineering problem. Running one on a real account is a different
+        matter: Supercell's
+        <a href="https://supercell.com/en/safe-and-fair-play/">Safe and Fair Play</a> rules treat bots as cheating, and
+        accounts can be suspended or banned for it. On 21 November 2026 the Clash Royale team
+        <a href="https://x.com/ClashRoyale/status/2124217731385881050">announced</a> that the creator of an AI cheating
+        tool had joined them to help build new technology against this kind of cheating. Most of the open-source projects
+        above say plainly that they're for learning and research. Anyone running a bot, ours included, should assume the
+        account is at risk.
+      </p>
+
+      <h2 id="further">Where to look next</h2>
+      <ul>
+        <li><a href="https://github.com/wty-yy/katacr">KataCR</a>, the code behind the Wu et al. paper, with its <a href="https://github.com/wty-yy/Clash-Royale-Detection-Dataset">detection</a> and <a href="https://github.com/wty-yy/Clash-Royale-Replay-Dataset">replay</a> datasets: the most complete public research pipeline.</li>
+        <li><a href="https://github.com/Pbatch/ClashRoyaleBuildABot">ClashRoyaleBuildABot</a>, a Python platform that reads the screen and leaves the decisions to you.</li>
+        <li><a href="https://github.com/pyclashbot/py-clash-bot">py-clash-bot</a>, an open-source automation tool for Windows and macOS that uses Android emulation and image recognition.</li>
+        <li><a href="https://github.com/vegetableleaf/ClashAI">vegetableleaf/ClashAI</a> and <a href="https://github.com/0xCyberstan/Royale-RL-A-Reinforcement-Learning-Agent">Royale RL</a>, for the learning side.</li>
+        <li><a href="https://clashbot.cc/">Clash AI</a>, our own program, if you want to see a finished one: a desktop app for a Windows PC or an Apple Silicon Mac that plays battles on a MuMu Player device.</li>
+      </ul>
+    </article>
+  </main>
+
+  <footer class="site">
+    <p>Notes on game AI, by the Clash AI team. Clash Royale is a trademark of Supercell Oy; this site isn't affiliated with Supercell.</p>
+  </footer>
+</body>
+</html>
